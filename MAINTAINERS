@@ -22809,6 +22809,13 @@ L:	linux-edac@vger.kernel.org
 S:	Maintained
 F:	drivers/ras/amd/fmpm.c
 
+RASPBERRY PI ACPI FIRMWARE MAILBOX DRIVER
+M:	Matt Jallen <jalle008@proton.me>
+L:	linux-acpi@vger.kernel.org
+S:	Maintained
+F:	drivers/firmware/raspberrypi-acpi*
+F:	include/soc/bcm2835/raspberrypi-acpi.h
+
 RASPBERRY PI PISP BACK END
 M:	Jacopo Mondi <jacopo.mondi@ideasonboard.com>
 R:	Raspberry Pi Kernel Maintenance <kernel-list@raspberrypi.com>

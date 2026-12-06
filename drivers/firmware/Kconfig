@@ -143,6 +143,34 @@ config RASPBERRYPI_FIRMWARE
 	  This option enables support for communicating with the firmware on the
 	  Raspberry Pi.
 
+config RASPBERRYPI_FIRMWARE_ACPI
+	tristate "Raspberry Pi firmware mailbox on ACPI systems"
+	depends on ACPI && (ARCH_BCM2835 || COMPILE_TEST)
+	depends on ARM64 || COMPILE_TEST
+	depends on CONTIG_ALLOC
+	select AUXILIARY_BUS
+	select RTC_LIB
+	help
+	  Drives the VideoCore firmware's property mailbox on a Raspberry Pi 5
+	  booted with ACPI firmware (device RPI1012). It takes the mailbox over
+	  from the UEFI runtime services, serves the RTC's operation region to
+	  the ACPI Time and Alarm Device, and offers property calls to client
+	  drivers such as cpufreq.
+
+	  To compile this driver as a module, choose M here: the module will
+	  be called raspberrypi-acpi.
+
+config RASPBERRYPI_FIRMWARE_ACPI_KUNIT_TEST
+	bool "KUnit tests for the Raspberry Pi ACPI firmware mailbox" if !KUNIT_ALL_TESTS
+	depends on RASPBERRYPI_FIRMWARE_ACPI && KUNIT
+	default KUNIT_ALL_TESTS
+	help
+	  Unit tests for the driver's conversions between the ACPI real-time
+	  buffer and the firmware's RTC seconds, its parsing of the mailbox
+	  contract returned by _DSM, and its VideoCore bus addresses.
+
+	  If unsure, say N.
+
 config FW_CFG_SYSFS
 	tristate "QEMU fw_cfg device support in sysfs"
 	depends on SYSFS && (ARM || ARM64 || LOONGARCH || PARISC || PPC_PMAC || RISCV || SPARC || X86)
