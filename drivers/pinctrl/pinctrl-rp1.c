@@ -879,11 +879,12 @@ static void rp1_gpio_irq_handler(struct irq_desc *desc)
 
 	ints = readl(pc->gpio_base + bank->ints_offset);
 	for_each_set_bit(bit_pos, &ints, 32) {
-		struct rp1_pin_info *pin = rp1_get_pin(chip, bit_pos);
+		unsigned int gpio = bank->min_gpio + bit_pos;
+		struct rp1_pin_info *pin = rp1_get_pin(chip, gpio);
 
 		regmap_field_write(pin->gpio[RP1_GPIO_CTRL_IRQRESET_SET], 1);
 		generic_handle_irq(irq_find_mapping(pc->gpio_chip.irq.domain,
-						    bank->gpio_offset + bit_pos));
+						    gpio));
 	}
 
 	chained_irq_exit(host_chip, desc);
