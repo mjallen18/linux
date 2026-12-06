@@ -932,6 +932,7 @@ static const char * const acpi_honor_dep_ids[] = {
 	"INTC10E0", /* CVS (ARL) driver must be loaded to allow camera streaming */
 	"INTC10E1", /* CVS (PTL) driver must be loaded to allow camera streaming */
 	"INTC10FA", /* CVS (NVL) driver must be loaded to allow camera streaming */
+	"RPI1012", /* Raspberry Pi firmware mailbox: serves the RTC operation region */
 	"RSCV0001", /* RISC-V PLIC */
 	"RSCV0002", /* RISC-V APLIC */
 	"RSCV0005", /* RISC-V SBI MPXY MBOX */
