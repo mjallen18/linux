@@ -303,10 +303,21 @@ static const struct of_device_id v3d_of_match[] = {
 };
 MODULE_DEVICE_TABLE(of, v3d_of_match);
 
+/*
+ * Register blocks are looked up by name. Firmware that can't name them, such
+ * as ACPI, has no "reg-names" and lists them in the binding's order instead:
+ * hub, core0, then sms or gca. @index is the block's place in that order.
+ */
 static int
-map_regs(struct v3d_dev *v3d, void __iomem **regs, const char *name)
+map_regs(struct v3d_dev *v3d, void __iomem **regs, const char *name,
+	 unsigned int index)
 {
-	*regs = devm_platform_ioremap_resource_byname(v3d_to_pdev(v3d), name);
+	struct platform_device *pdev = v3d_to_pdev(v3d);
+
+	if (device_property_present(&pdev->dev, "reg-names"))
+		*regs = devm_platform_ioremap_resource_byname(pdev, name);
+	else
+		*regs = devm_platform_ioremap_resource(pdev, index);
 	return PTR_ERR_OR_ZERO(*regs);
 }
 
@@ -332,22 +343,22 @@ static int v3d_platform_drm_probe(struct platform_device *pdev)
 	gen = (uintptr_t)device_get_match_data(dev);
 	v3d->ver = gen;
 
-	ret = map_regs(v3d, &v3d->hub_regs, "hub");
+	ret = map_regs(v3d, &v3d->hub_regs, "hub", 0);
 	if (ret)
 		return ret;
 
-	ret = map_regs(v3d, &v3d->core_regs[0], "core0");
+	ret = map_regs(v3d, &v3d->core_regs[0], "core0", 1);
 	if (ret)
 		return ret;
 
 	if (v3d->ver >= V3D_GEN_71) {
-		ret = map_regs(v3d, &v3d->sms_regs, "sms");
+		ret = map_regs(v3d, &v3d->sms_regs, "sms", 2);
 		if (ret)
 			return ret;
 	}
 
 	if (v3d->ver < V3D_GEN_41) {
-		ret = map_regs(v3d, &v3d->gca_regs, "gca");
+		ret = map_regs(v3d, &v3d->gca_regs, "gca", 2);
 		if (ret)
 			return ret;
 	}
@@ -358,10 +369,12 @@ static int v3d_platform_drm_probe(struct platform_device *pdev)
 				     "Failed to get reset control\n");
 
 	if (!v3d->reset) {
-		ret = map_regs(v3d, &v3d->bridge_regs, "bridge");
-		if (ret) {
+		/* The bridge has no fixed place in the list, only a name. */
+		v3d->bridge_regs = devm_platform_ioremap_resource_byname(pdev,
+									 "bridge");
+		if (IS_ERR(v3d->bridge_regs)) {
 			dev_err(dev, "Failed to get bridge registers\n");
-			return ret;
+			return PTR_ERR(v3d->bridge_regs);
 		}
 	}
 
