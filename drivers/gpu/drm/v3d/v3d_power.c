@@ -1,12 +1,47 @@
 // SPDX-License-Identifier: GPL-2.0+
 /* Copyright (C) 2026 Raspberry Pi */
 
+#include <linux/acpi.h>
 #include <linux/clk.h>
 
 #include <drm/drm_print.h>
 
 #include "v3d_drv.h"
 #include "v3d_regs.h"
+
+#ifdef CONFIG_ACPI
+/*
+ * _PS0 can't report failure: if the firmware fails to power V3D up, ACPI
+ * still records D0, and the first register access stalls the bus. Read the
+ * state back through _PSC before touching the hardware.
+ */
+static int
+v3d_acpi_check_power(struct device *dev)
+{
+	struct acpi_device *adev = ACPI_COMPANION(dev);
+	int state, ret;
+
+	if (!adev)
+		return 0;
+
+	ret = acpi_device_update_power(adev, &state);
+	if (ret)
+		return ret;
+
+	if (state != ACPI_STATE_D0) {
+		dev_err(dev, "firmware failed to power up V3D (D%d)\n", state);
+		return -EIO;
+	}
+
+	return 0;
+}
+#else
+static inline int
+v3d_acpi_check_power(struct device *dev)
+{
+	return 0;
+}
+#endif
 
 static int
 v3d_resume_sms(struct v3d_dev *v3d)
@@ -79,6 +114,10 @@ int v3d_power_resume(struct device *dev)
 	struct drm_device *drm = dev_get_drvdata(dev);
 	struct v3d_dev *v3d = to_v3d_dev(drm);
 	int ret;
+
+	ret = v3d_acpi_check_power(dev);
+	if (ret)
+		return ret;
 
 	ret = clk_prepare_enable(v3d->clk);
 	if (ret)
