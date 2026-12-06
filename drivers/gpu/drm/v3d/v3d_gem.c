@@ -102,10 +102,18 @@ v3d_reset_by_bridge(struct v3d_dev *v3d)
 static void
 v3d_reset_v3d(struct v3d_dev *v3d)
 {
-	if (v3d->reset)
+	int ret;
+
+	if (v3d->reset) {
 		reset_control_reset(v3d->reset);
-	else
+	} else if (v3d->bridge_regs) {
 		v3d_reset_by_bridge(v3d);
+	} else {
+		ret = device_reset(v3d->drm.dev);
+		if (ret)
+			drm_err(&v3d->drm, "Failed to reset V3D: %pe\n",
+				ERR_PTR(ret));
+	}
 
 	v3d_init_hw_state(v3d);
 }

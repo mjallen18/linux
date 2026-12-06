@@ -325,6 +325,7 @@ static int v3d_platform_drm_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 	struct drm_device *drm;
+	struct resource *res;
 	struct v3d_dev *v3d;
 	enum v3d_gen gen;
 	int ret;
@@ -368,13 +369,19 @@ static int v3d_platform_drm_probe(struct platform_device *pdev)
 		return dev_err_probe(dev, PTR_ERR(v3d->reset),
 				     "Failed to get reset control\n");
 
+	/*
+	 * Without a reset controller, V3D is reset through its bridge or,
+	 * without one, by the firmware (see v3d_reset_v3d()). The bridge has
+	 * no fixed place in the list, only a name.
+	 */
 	if (!v3d->reset) {
-		/* The bridge has no fixed place in the list, only a name. */
-		v3d->bridge_regs = devm_platform_ioremap_resource_byname(pdev,
-									 "bridge");
-		if (IS_ERR(v3d->bridge_regs)) {
-			dev_err(dev, "Failed to get bridge registers\n");
-			return PTR_ERR(v3d->bridge_regs);
+		res = platform_get_resource_byname(pdev, IORESOURCE_MEM, "bridge");
+		if (res) {
+			v3d->bridge_regs = devm_ioremap_resource(dev, res);
+			if (IS_ERR(v3d->bridge_regs)) {
+				dev_err(dev, "Failed to get bridge registers\n");
+				return PTR_ERR(v3d->bridge_regs);
+			}
 		}
 	}
 
