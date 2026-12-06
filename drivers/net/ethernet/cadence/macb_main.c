@@ -2918,6 +2918,15 @@ static u32 macb_mdc_clk_div(struct macb *bp)
 	u32 config;
 	unsigned long pclk_hz;
 
+	/* Without a pclk the rate is unknown. The largest divider keeps MDC
+	 * within the 2.5 MHz that IEEE 802.3 allows for any pclk up to 560 MHz
+	 * (GEM) or 160 MHz (MACB); MDIO only polls the PHY, so the slower
+	 * management clock costs nothing that matters.
+	 */
+	if (!bp->pclk)
+		return macb_is_gem(bp) ? GEM_BF(CLK, GEM_CLK_DIV224) :
+					 MACB_BF(CLK, MACB_CLK_DIV64);
+
 	if (macb_is_gem(bp))
 		return gem_mdc_clk_div(bp);
 
@@ -4582,6 +4591,12 @@ static void macb_configure_caps(struct macb *bp,
 
 	bp->caps = dt_conf->caps;
 
+	/* The PTP increment is derived from the tsu_clk or pclk rate. With
+	 * neither, timestamps would run at an unknown rate: don't offer them.
+	 */
+	if (!bp->pclk && !bp->tsu_clk)
+		bp->caps &= ~MACB_CAPS_GEM_HAS_PTP;
+
 	if (!dt_conf->usrio)
 		bp->caps |= MACB_CAPS_USRIO_DISABLED;
 
@@ -4666,16 +4681,19 @@ static int macb_clk_init_dflt(struct platform_device *pdev, struct clk **pclk,
 		*pclk = pdata->pclk;
 		*hclk = pdata->hclk;
 	} else {
-		*pclk = devm_clk_get(&pdev->dev, "pclk");
-		*hclk = devm_clk_get(&pdev->dev, "hclk");
+		/* Firmware that keeps the clocks to itself, such as ACPI,
+		 * describes none; they are running when the OS takes over.
+		 */
+		*pclk = devm_clk_get_optional(&pdev->dev, "pclk");
+		*hclk = devm_clk_get_optional(&pdev->dev, "hclk");
 	}
 
-	if (IS_ERR_OR_NULL(*pclk))
+	if (IS_ERR(*pclk) || (pdata && !*pclk))
 		return dev_err_probe(&pdev->dev,
 				     IS_ERR(*pclk) ? PTR_ERR(*pclk) : -ENODEV,
 				     "failed to get pclk\n");
 
-	if (IS_ERR_OR_NULL(*hclk))
+	if (IS_ERR(*hclk) || (pdata && !*hclk))
 		return dev_err_probe(&pdev->dev,
 				     IS_ERR(*hclk) ? PTR_ERR(*hclk) : -ENODEV,
 				     "failed to get hclk\n");
