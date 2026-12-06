@@ -26,10 +26,10 @@
 #include <linux/netdevice.h>
 #include <linux/of.h>
 #include <linux/of_mdio.h>
-#include <linux/of_net.h>
 #include <linux/phy/phy.h>
 #include <linux/phylink.h>
 #include <linux/platform_device.h>
+#include <linux/property.h>
 #include <linux/pm_runtime.h>
 #include <linux/ptp_classify.h>
 #include <linux/reset.h>
@@ -5799,10 +5799,8 @@ static const struct macb_config default_gem_config = {
 static int macb_probe(struct platform_device *pdev)
 {
 	struct clk *pclk, *hclk = NULL, *tx_clk = NULL, *rx_clk = NULL;
-	struct device_node *np = pdev->dev.of_node;
 	const struct macb_config *macb_config;
 	struct clk *tsu_clk = NULL;
-	phy_interface_t interface;
 	struct net_device *netdev;
 	struct resource *regs;
 	u32 wtrmrk_rst_val;
@@ -5816,7 +5814,7 @@ static int macb_probe(struct platform_device *pdev)
 	if (IS_ERR(mem))
 		return PTR_ERR(mem);
 
-	macb_config = of_device_get_match_data(&pdev->dev);
+	macb_config = device_get_match_data(&pdev->dev);
 	if (!macb_config)
 		macb_config = &default_gem_config;
 
@@ -5956,18 +5954,18 @@ static int macb_probe(struct platform_device *pdev)
 	if (bp->caps & MACB_CAPS_NEEDS_RSTONUBR)
 		bp->rx_intr_mask |= MACB_BIT(RXUBR);
 
-	err = of_get_ethdev_address(np, bp->netdev);
+	err = device_get_ethdev_address(&pdev->dev, bp->netdev);
 	if (err == -EPROBE_DEFER)
 		goto err_out_free_netdev;
 	else if (err)
 		macb_get_hwaddr(bp);
 
-	err = of_get_phy_mode(np, &interface);
-	if (err)
-		/* not found in DT, MII by default */
+	err = device_get_phy_mode(&pdev->dev);
+	if (err < 0)
+		/* not found in the firmware description, MII by default */
 		bp->phy_interface = PHY_INTERFACE_MODE_MII;
 	else
-		bp->phy_interface = interface;
+		bp->phy_interface = err;
 
 	/* IP specific init */
 	err = macb_init(pdev, macb_config);
