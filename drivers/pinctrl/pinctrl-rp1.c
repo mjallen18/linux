@@ -9,7 +9,8 @@
  */
 
 #include <linux/gpio/driver.h>
-#include <linux/of_irq.h>
+#include <linux/interrupt.h>
+#include <linux/of.h>
 #include <linux/pinctrl/pinconf.h>
 #include <linux/pinctrl/pinmux.h>
 #include <linux/platform_device.h>
@@ -858,7 +859,11 @@ static const struct gpio_chip rp1_gpio_chip = {
 	.can_sleep = false,
 };
 
-/* Handle the pending interrupts of one bank; returns false if there were none. */
+/*
+ * Handle the pending interrupts of one bank; returns false if there were none.
+ * The shared handler may be threaded (threadirqs, PREEMPT_RT), hence the
+ * _safe variant.
+ */
 static bool rp1_gpio_irq_bank(struct rp1_pinctrl *pc,
 			      const struct rp1_iobank_desc *bank)
 {
@@ -871,8 +876,7 @@ static bool rp1_gpio_irq_bank(struct rp1_pinctrl *pc,
 		struct rp1_pin_info *pin = rp1_get_pin(&pc->gpio_chip, gpio);
 
 		regmap_field_write(pin->gpio[RP1_GPIO_CTRL_IRQRESET_SET], 1);
-		generic_handle_irq(irq_find_mapping(pc->gpio_chip.irq.domain,
-						    gpio));
+		generic_handle_domain_irq_safe(pc->gpio_chip.irq.domain, gpio);
 	}
 
 	return ints;
@@ -896,6 +900,23 @@ static void rp1_gpio_irq_handler(struct irq_desc *desc)
 	chained_irq_enter(host_chip, desc);
 	rp1_gpio_irq_bank(pc, bank);
 	chained_irq_exit(host_chip, desc);
+}
+
+/*
+ * With a single interrupt for all banks the line may be shared with other RP1
+ * functions, so it can't be a chained parent: handle it as a shared interrupt
+ * and look at every bank.
+ */
+static irqreturn_t rp1_gpio_shared_irq_handler(int irq, void *data)
+{
+	struct rp1_pinctrl *pc = data;
+	bool handled = false;
+	int i;
+
+	for (i = 0; i < RP1_NUM_BANKS; i++)
+		handled |= rp1_gpio_irq_bank(pc, &rp1_iobanks[i]);
+
+	return IRQ_RETVAL(handled);
 }
 
 static void rp1_gpio_irq_config(struct rp1_pin_info *pin, bool enable)
@@ -1772,9 +1793,8 @@ static int rp1_pinctrl_probe(struct platform_device *pdev)
 	struct regmap *gpio_regmap, *rio_regmap, *pads_regmap;
 	struct rp1_pinctrl *pc = &rp1_pinctrl_data;
 	struct device *dev = &pdev->dev;
-	struct device_node *np = dev->of_node;
 	struct gpio_irq_chip *girq;
-	int err, i;
+	int err, i, irq, num_irqs;
 
 	pc->dev = dev;
 	pc->gpio_chip = rp1_gpio_chip;
@@ -1886,27 +1906,37 @@ static int rp1_pinctrl_probe(struct platform_device *pdev)
 		return dev_err_probe(dev, PTR_ERR(pc->pctl_dev),
 				     "Could not register pin controller\n");
 
+	num_irqs = platform_irq_count(pdev);
+	if (num_irqs < 0)
+		return dev_err_probe(dev, num_irqs, "could not count interrupts\n");
+
 	girq = &pc->gpio_chip.irq;
 	girq->chip = &rp1_gpio_irq_chip;
 	girq->init_hw = rp1_gpio_irq_init_hw;
-	girq->parent_handler = rp1_gpio_irq_handler;
-	girq->num_parents = RP1_NUM_BANKS;
-	girq->parents = pc->irq;
 	girq->default_type = IRQ_TYPE_NONE;
 	girq->handler = handle_level_irq;
 
-	/*
-	 * Use the same handler for all groups: this is necessary
-	 * since we use one gpiochip to cover all lines - the
-	 * irq handler then needs to figure out which group and
-	 * bank that was firing the IRQ and look up the per-group
-	 * and bank data.
-	 */
-	for (i = 0; i < RP1_NUM_BANKS; i++) {
-		pc->irq[i] = irq_of_parse_and_map(np, i);
-		if (!pc->irq[i]) {
-			girq->num_parents = i;
-			break;
+	if (num_irqs != 1) {
+		girq->parent_handler = rp1_gpio_irq_handler;
+		girq->num_parents = RP1_NUM_BANKS;
+		girq->parents = pc->irq;
+
+		/*
+		 * Use the same handler for all groups: this is necessary
+		 * since we use one gpiochip to cover all lines - the
+		 * irq handler then needs to figure out which group and
+		 * bank that was firing the IRQ and look up the per-group
+		 * and bank data.
+		 */
+		for (i = 0; i < RP1_NUM_BANKS; i++) {
+			irq = platform_get_irq_optional(pdev, i);
+			if (irq == -EPROBE_DEFER)
+				return irq;
+			if (irq < 0) {
+				girq->num_parents = i;
+				break;
+			}
+			pc->irq[i] = irq;
 		}
 	}
 
@@ -1915,6 +1945,18 @@ static int rp1_pinctrl_probe(struct platform_device *pdev)
 	err = devm_gpiochip_add_data(dev, &pc->gpio_chip, pc);
 	if (err)
 		return dev_err_probe(dev, err, "could not add GPIO chip\n");
+
+	if (num_irqs == 1) {
+		irq = platform_get_irq(pdev, 0);
+		if (irq < 0)
+			return irq;
+
+		err = devm_request_irq(dev, irq, rp1_gpio_shared_irq_handler,
+				       IRQF_SHARED, dev_name(dev), pc);
+		if (err)
+			return dev_err_probe(dev, err,
+					     "could not request the GPIO interrupt\n");
+	}
 
 	pc->gpio_range = rp1_pinctrl_gpio_range;
 	pc->gpio_range.base = pc->gpio_chip.base;
