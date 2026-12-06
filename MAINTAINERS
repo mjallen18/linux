@@ -22813,6 +22813,7 @@ RASPBERRY PI ACPI FIRMWARE MAILBOX DRIVER
 M:	Matt Jallen <jalle008@proton.me>
 L:	linux-acpi@vger.kernel.org
 S:	Maintained
+F:	drivers/cpufreq/raspberrypi-acpi-cpufreq*
 F:	drivers/firmware/raspberrypi-acpi*
 F:	include/soc/bcm2835/raspberrypi-acpi.h
 

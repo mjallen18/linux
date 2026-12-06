@@ -172,6 +172,27 @@ config ARM_RASPBERRYPI_CPUFREQ
 
 	  If in doubt, say N.
 
+config ARM_RASPBERRYPI_ACPI_CPUFREQ
+	tristate "Raspberry Pi cpufreq support on ACPI systems"
+	depends on RASPBERRYPI_FIRMWARE_ACPI && GENERIC_ARCH_TOPOLOGY
+	help
+	  This adds the CPUFreq driver for a Raspberry Pi 5 booted with ACPI
+	  firmware. It sets the ARM clock through the firmware mailbox driver
+	  (RASPBERRYPI_FIRMWARE_ACPI), in 100 MHz steps between the rates the
+	  firmware allows.
+
+	  If in doubt, say N.
+
+config ARM_RASPBERRYPI_ACPI_CPUFREQ_KUNIT_TEST
+	bool "KUnit tests for the Raspberry Pi ACPI cpufreq driver" if !KUNIT_ALL_TESTS
+	depends on ARM_RASPBERRYPI_ACPI_CPUFREQ && KUNIT
+	default KUNIT_ALL_TESTS
+	help
+	  Unit tests for how the driver builds its frequency table from the
+	  firmware's minimum and maximum ARM clock rates.
+
+	  If unsure, say N.
+
 config ARM_S3C64XX_CPUFREQ
 	bool "Samsung S3C64XX"
 	depends on CPU_S3C6410 || COMPILE_TEST
