@@ -908,6 +908,23 @@ static void rp1_gpio_irq_config(struct rp1_pin_info *pin, bool enable)
 		regmap_field_write(pin->gpio[RP1_GPIO_CTRL_IRQRESET_SET], 1);
 }
 
+/*
+ * Earlier software (a kexec'd kernel, the boot firmware) may have left pin
+ * interrupts enabled. No handler is mapped for them yet, so a level source
+ * among them would keep the bank interrupt asserted: disable them all before
+ * the interrupt domain goes live.
+ */
+static int rp1_gpio_irq_init_hw(struct gpio_chip *chip)
+{
+	struct rp1_pinctrl *pc = gpiochip_get_data(chip);
+	int i;
+
+	for (i = 0; i < RP1_NUM_GPIOS; i++)
+		rp1_gpio_irq_config(&pc->pins[i], false);
+
+	return 0;
+}
+
 static void rp1_gpio_irq_enable(struct irq_data *data)
 {
 	struct gpio_chip *chip = irq_data_get_irq_chip_data(data);
@@ -1871,6 +1888,7 @@ static int rp1_pinctrl_probe(struct platform_device *pdev)
 
 	girq = &pc->gpio_chip.irq;
 	girq->chip = &rp1_gpio_irq_chip;
+	girq->init_hw = rp1_gpio_irq_init_hw;
 	girq->parent_handler = rp1_gpio_irq_handler;
 	girq->num_parents = RP1_NUM_BANKS;
 	girq->parents = pc->irq;
