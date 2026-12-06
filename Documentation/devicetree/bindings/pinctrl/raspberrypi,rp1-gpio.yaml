@@ -37,8 +37,16 @@ properties:
     maxItems: 54
 
   interrupts:
-    maxItems: 3
-    description: One interrupt specifier for each one of the 3 pin banks.
+    oneOf:
+      - items:
+          - description: Bank 0 interrupt
+          - description: Bank 1 interrupt
+          - description: Bank 2 interrupt
+      - items:
+          - description:
+              One interrupt shared by all 3 pin banks, and possibly by other
+              RP1 functions, for hosts that route RP1's interrupts to a single
+              line.
 
   '#interrupt-cells':
     description:
