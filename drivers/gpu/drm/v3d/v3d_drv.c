@@ -24,6 +24,7 @@
 #include <linux/of.h>
 #include <linux/of_platform.h>
 #include <linux/platform_device.h>
+#include <linux/property.h>
 #include <linux/sched/clock.h>
 #include <linux/reset.h>
 
@@ -328,7 +329,7 @@ static int v3d_platform_drm_probe(struct platform_device *pdev)
 
 	platform_set_drvdata(pdev, drm);
 
-	gen = (uintptr_t)of_device_get_match_data(dev);
+	gen = (uintptr_t)device_get_match_data(dev);
 	v3d->ver = gen;
 
 	ret = map_regs(v3d, &v3d->hub_regs, "hub");
