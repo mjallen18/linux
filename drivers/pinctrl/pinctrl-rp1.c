@@ -858,6 +858,26 @@ static const struct gpio_chip rp1_gpio_chip = {
 	.can_sleep = false,
 };
 
+/* Handle the pending interrupts of one bank; returns false if there were none. */
+static bool rp1_gpio_irq_bank(struct rp1_pinctrl *pc,
+			      const struct rp1_iobank_desc *bank)
+{
+	unsigned long ints;
+	int bit_pos;
+
+	ints = readl(pc->gpio_base + bank->ints_offset);
+	for_each_set_bit(bit_pos, &ints, 32) {
+		unsigned int gpio = bank->min_gpio + bit_pos;
+		struct rp1_pin_info *pin = rp1_get_pin(&pc->gpio_chip, gpio);
+
+		regmap_field_write(pin->gpio[RP1_GPIO_CTRL_IRQRESET_SET], 1);
+		generic_handle_irq(irq_find_mapping(pc->gpio_chip.irq.domain,
+						    gpio));
+	}
+
+	return ints;
+}
+
 static void rp1_gpio_irq_handler(struct irq_desc *desc)
 {
 	struct gpio_chip *chip = irq_desc_get_handler_data(desc);
@@ -865,8 +885,6 @@ static void rp1_gpio_irq_handler(struct irq_desc *desc)
 	struct rp1_pinctrl *pc = gpiochip_get_data(chip);
 	const struct rp1_iobank_desc *bank;
 	int irq = irq_desc_get_irq(desc);
-	unsigned long ints;
-	int bit_pos;
 
 	if (pc->irq[0] == irq)
 		bank = &rp1_iobanks[0];
@@ -876,17 +894,7 @@ static void rp1_gpio_irq_handler(struct irq_desc *desc)
 		bank = &rp1_iobanks[2];
 
 	chained_irq_enter(host_chip, desc);
-
-	ints = readl(pc->gpio_base + bank->ints_offset);
-	for_each_set_bit(bit_pos, &ints, 32) {
-		unsigned int gpio = bank->min_gpio + bit_pos;
-		struct rp1_pin_info *pin = rp1_get_pin(chip, gpio);
-
-		regmap_field_write(pin->gpio[RP1_GPIO_CTRL_IRQRESET_SET], 1);
-		generic_handle_irq(irq_find_mapping(pc->gpio_chip.irq.domain,
-						    gpio));
-	}
-
+	rp1_gpio_irq_bank(pc, bank);
 	chained_irq_exit(host_chip, desc);
 }
 
