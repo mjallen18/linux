@@ -890,6 +890,13 @@ static const struct of_device_id brcmuart_dt_ids[] = {
 
 MODULE_DEVICE_TABLE(of, brcmuart_dt_ids);
 
+static const struct acpi_device_id brcmuart_acpi_ids[] = {
+	/* Raspberry Pi 5 (BCM2712) Bluetooth UART */
+	{ "RPI1016", (kernel_ulong_t)brcmstb_rate_table },
+	{ }
+};
+MODULE_DEVICE_TABLE(acpi, brcmuart_acpi_ids);
+
 static void brcmuart_free_bufs(struct device *dev, struct brcmuart_priv *priv)
 {
 	if (priv->rx_bufs)
@@ -979,6 +986,12 @@ static int brcmuart_probe(struct platform_device *pdev)
 	for (x = 0; x < REGS_MAX; x++) {
 		regs = platform_get_resource_byname(pdev, IORESOURCE_MEM,
 						reg_names[x]);
+		/*
+		 * Firmware that does not name the resources (ACPI) describes
+		 * just the UART registers, as the first one.
+		 */
+		if (!regs && x == REGS_8250 && !dev->of_node)
+			regs = platform_get_resource(pdev, IORESOURCE_MEM, 0);
 		if (!regs)
 			break;
 		priv->regs[x] =	devm_ioremap(dev, regs->start,
@@ -1197,6 +1210,7 @@ static struct platform_driver brcmuart_platform_driver = {
 		.name	= "bcm7271-uart",
 		.pm		= &brcmuart_dev_pm_ops,
 		.of_match_table = brcmuart_dt_ids,
+		.acpi_match_table = brcmuart_acpi_ids,
 	},
 	.probe		= brcmuart_probe,
 	.remove		= brcmuart_remove,
