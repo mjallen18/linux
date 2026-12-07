@@ -1162,6 +1162,17 @@ static int bcm_get_resources(struct bcm_device *dev)
 }
 
 #ifdef CONFIG_ACPI
+/*
+ * Firmware that names the controller's GPIOs in _DSD properties needs no
+ * guess at what each GpioIo/GpioInt resource is.
+ */
+static bool bcm_acpi_gpios_named(struct device *dev)
+{
+	return device_property_present(dev, "shutdown-gpios") ||
+	       device_property_present(dev, "device-wakeup-gpios") ||
+	       device_property_present(dev, "host-wakeup-gpios");
+}
+
 static int bcm_acpi_probe(struct bcm_device *dev)
 {
 	LIST_HEAD(resources);
@@ -1183,6 +1194,12 @@ static int bcm_acpi_probe(struct bcm_device *dev)
 		}
 	}
 	acpi_dev_free_resource_list(&resources);
+
+	/* A max-speed property overrides the 4000000 default */
+	device_property_read_u32(dev->dev, "max-speed", &dev->oper_speed);
+
+	if (bcm_acpi_gpios_named(dev->dev))
+		goto out;
 
 	/* If the DSDT uses an Interrupt resource for the IRQ, then there are
 	 * only 2 GPIO resources, we use the irq-last mapping for this, since
@@ -1207,6 +1224,7 @@ static int bcm_acpi_probe(struct bcm_device *dev)
 	if (ret)
 		return ret;
 
+out:
 	if (irq_polarity != -1) {
 		dev->irq_active_low = irq_polarity;
 		dev_warn(dev->dev, "Overwriting IRQ polarity to active %s by module-param\n",
