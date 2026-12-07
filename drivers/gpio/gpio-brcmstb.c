@@ -10,6 +10,7 @@
 #include <linux/irqchip/chained_irq.h>
 #include <linux/interrupt.h>
 #include <linux/platform_device.h>
+#include <linux/property.h>
 #include <linux/string_choices.h>
 
 enum gio_reg_index {
@@ -384,11 +385,11 @@ static const struct irq_domain_ops brcmstb_gpio_irq_domain_ops = {
 
 /* Make sure that the number of banks matches up between properties */
 static int brcmstb_gpio_sanity_check_banks(struct device *dev,
-		struct device_node *np, struct resource *res)
+		struct resource *res)
 {
 	int res_num_banks = resource_size(res) / GIO_BANK_SIZE;
 	int num_banks =
-		of_property_count_u32_elems(np, "brcm,gpio-bank-widths");
+		device_property_count_u32(dev, "brcm,gpio-bank-widths");
 
 	if (res_num_banks != num_banks) {
 		dev_err(dev, "Mismatch in banks: res had %d, bank-widths had %d\n",
@@ -632,7 +633,9 @@ static int brcmstb_gpio_probe(struct platform_device *pdev)
 	void __iomem *reg_base;
 	struct brcmstb_gpio_priv *priv;
 	struct resource *res;
+	u32 *bank_widths;
 	u32 bank_width;
+	int num_widths, i;
 	int num_banks = 0;
 	int num_gpios = 0;
 	int err;
@@ -660,8 +663,18 @@ static int brcmstb_gpio_probe(struct platform_device *pdev)
 		priv->parent_irq = -ENOENT;
 	}
 
-	if (brcmstb_gpio_sanity_check_banks(dev, np, res))
+	if (brcmstb_gpio_sanity_check_banks(dev, res))
 		return -EINVAL;
+
+	num_widths = device_property_count_u32(dev, "brcm,gpio-bank-widths");
+	bank_widths = devm_kcalloc(dev, num_widths, sizeof(*bank_widths),
+				   GFP_KERNEL);
+	if (!bank_widths)
+		return -ENOMEM;
+	err = device_property_read_u32_array(dev, "brcm,gpio-bank-widths",
+					     bank_widths, num_widths);
+	if (err)
+		return err;
 
 	/*
 	 * MIPS endianness is configured by boot strap, which also reverses all
@@ -675,9 +688,11 @@ static int brcmstb_gpio_probe(struct platform_device *pdev)
 	flags = GPIO_GENERIC_BIG_ENDIAN_BYTE_ORDER;
 #endif
 
-	of_property_for_each_u32(np, "brcm,gpio-bank-widths", bank_width) {
+	for (i = 0; i < num_widths; i++) {
 		struct brcmstb_gpio_bank *bank;
 		struct gpio_chip *gc;
+
+		bank_width = bank_widths[i];
 
 		/*
 		 * If bank_width is 0, then there is an empty bank in the
