@@ -1332,6 +1332,16 @@ static struct bcm_device_data bcm43430_device_data = {
 	.max_speed = 2000000,
 };
 
+/*
+ * A CYW43455 powered up with RTS asserted boots into autobaud mode, in which
+ * its ROM answers only the patch download commands. Hold RTS off until the
+ * port is open, as for the brcm,bcm43438-bt devicetree nodes of Raspberry Pi
+ * boards.
+ */
+static struct bcm_device_data rpi5_device_data = {
+	.drive_rts_on_open = true,
+};
+
 static const struct acpi_device_id bcm_acpi_match[] = {
 	{ .id = "BCM2E00" },
 	{ .id = "BCM2E01" },
@@ -1500,6 +1510,7 @@ static const struct acpi_device_id bcm_acpi_match[] = {
 	{ .id = "BCM2EAA", .driver_data = (long)&bcm43430_device_data },
 	{ .id = "BCM2EAB", .driver_data = (long)&bcm43430_device_data },
 	{ .id = "BCM2EAC", .driver_data = (long)&bcm43430_device_data },
+	{ .id = "RPI1017", .driver_data = (long)&rpi5_device_data }, /* bcm43455 */
 	{ }
 };
 MODULE_DEVICE_TABLE(acpi, bcm_acpi_match);
