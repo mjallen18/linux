@@ -245,11 +245,20 @@ config GPIO_BRCMSTB
 	tristate "BRCMSTB GPIO support"
 	default y if (ARCH_BRCMSTB || BMIPS_GENERIC)
 	depends on ARCH_BRCMSTB || ARCH_BCM2835 || BMIPS_GENERIC || COMPILE_TEST
-	depends on OF
+	depends on OF || ACPI
 	select GPIO_GENERIC
 	select IRQ_DOMAIN
 	help
 	  Say yes here to enable GPIO support for Broadcom STB (BCM7XXX) SoCs.
+
+config GPIO_BRCMSTB_KUNIT_TEST
+	bool "KUnit tests for the BRCMSTB GPIO driver" if !KUNIT_ALL_TESTS
+	depends on GPIO_BRCMSTB && KUNIT
+	default KUNIT_ALL_TESTS
+	help
+	  Unit tests for the line numbering the driver uses when the firmware
+	  describes the block through ACPI: one line per bit of each bank,
+	  valid only below the bank's width.
 
 config GPIO_BY_PINCTRL
 	tristate "GPIO support based on a pure pin control backend"

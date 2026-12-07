@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Copyright (C) 2015-2017, 2026 Broadcom
 
+#include <linux/acpi.h>
 #include <linux/bitops.h>
 #include <linux/gpio/driver.h>
 #include <linux/gpio/generic.h>
@@ -12,6 +13,8 @@
 #include <linux/platform_device.h>
 #include <linux/property.h>
 #include <linux/string_choices.h>
+
+#include "gpiolib-acpi.h"
 
 enum gio_reg_index {
 	GIO_REG_ODEN = 0,
@@ -56,6 +59,15 @@ struct brcmstb_gpio_priv {
 	int num_gpios;
 	int parent_wake_irq;
 	bool suspended;
+	/*
+	 * Firmware other than devicetree (ACPI) gets one gpio_chip for the
+	 * whole block, line = bank * 32 + bit, since its GPIO resources name
+	 * a pin of the device rather than of a bank.
+	 */
+	struct gpio_chip gc;
+	bool gc_added;
+	const u32 *bank_widths;
+	unsigned int num_banks;
 };
 
 #define MAX_GPIO_PER_BANK       32
@@ -119,6 +131,15 @@ static void brcmstb_gpio_set_imask(struct brcmstb_gpio_bank *bank,
 {
 	guard(gpio_generic_lock_irqsave)(&bank->chip);
 	__brcmstb_gpio_set_imask(bank, hwirq, enable);
+}
+
+/* Whether line @offset of a whole-block gpio_chip exists. */
+static bool brcmstb_gpio_line_valid(const u32 *bank_widths,
+				    unsigned int num_banks, unsigned int offset)
+{
+	unsigned int bank = GPIO_BANK(offset);
+
+	return bank < num_banks && GPIO_BIT(offset) < bank_widths[bank];
 }
 
 static int brcmstb_gpio_to_irq(struct gpio_chip *gc, unsigned offset)
@@ -394,11 +415,122 @@ static int brcmstb_gpio_sanity_check_banks(struct device *dev,
 	}
 }
 
+static struct gpio_chip *brcmstb_gpio_bank_gc(struct gpio_chip *gc,
+					      unsigned int offset)
+{
+	struct brcmstb_gpio_priv *priv = gpiochip_get_data(gc);
+	struct brcmstb_gpio_bank *bank;
+
+	list_for_each_entry(bank, &priv->bank_list, node) {
+		if (bank->id == GPIO_BANK(offset))
+			return &bank->chip.gc;
+	}
+	/* init_valid_mask keeps lines of empty banks from getting here */
+	return NULL;
+}
+
+static int brcmstb_gpio_get_direction(struct gpio_chip *gc,
+				      unsigned int offset)
+{
+	struct gpio_chip *bgc = brcmstb_gpio_bank_gc(gc, offset);
+
+	return bgc->get_direction(bgc, GPIO_BIT(offset));
+}
+
+static int brcmstb_gpio_direction_input(struct gpio_chip *gc,
+					unsigned int offset)
+{
+	struct gpio_chip *bgc = brcmstb_gpio_bank_gc(gc, offset);
+
+	return bgc->direction_input(bgc, GPIO_BIT(offset));
+}
+
+static int brcmstb_gpio_direction_output(struct gpio_chip *gc,
+					 unsigned int offset, int value)
+{
+	struct gpio_chip *bgc = brcmstb_gpio_bank_gc(gc, offset);
+
+	return bgc->direction_output(bgc, GPIO_BIT(offset), value);
+}
+
+static int brcmstb_gpio_get(struct gpio_chip *gc, unsigned int offset)
+{
+	struct gpio_chip *bgc = brcmstb_gpio_bank_gc(gc, offset);
+
+	return bgc->get(bgc, GPIO_BIT(offset));
+}
+
+static int brcmstb_gpio_set(struct gpio_chip *gc, unsigned int offset,
+			    int value)
+{
+	struct gpio_chip *bgc = brcmstb_gpio_bank_gc(gc, offset);
+
+	return bgc->set(bgc, GPIO_BIT(offset), value);
+}
+
+static int brcmstb_gpio_block_to_irq(struct gpio_chip *gc,
+				     unsigned int offset)
+{
+	struct brcmstb_gpio_priv *priv = gpiochip_get_data(gc);
+
+	if (!priv->irq_domain)
+		return -ENXIO;
+	return irq_create_mapping(priv->irq_domain, offset);
+}
+
+static int brcmstb_gpio_init_valid_mask(struct gpio_chip *gc,
+					unsigned long *valid_mask,
+					unsigned int ngpios)
+{
+	struct brcmstb_gpio_priv *priv = gpiochip_get_data(gc);
+	unsigned int offset;
+
+	for (offset = 0; offset < ngpios; offset++) {
+		if (!brcmstb_gpio_line_valid(priv->bank_widths,
+					     priv->num_banks, offset))
+			clear_bit(offset, valid_mask);
+	}
+	return 0;
+}
+
+/* One gpio_chip for the whole block; see struct brcmstb_gpio_priv. */
+static int brcmstb_gpio_add_block_chip(struct brcmstb_gpio_priv *priv)
+{
+	struct device *dev = &priv->pdev->dev;
+	struct gpio_chip *gc = &priv->gc;
+	int err;
+
+	gc->label = dev_name(dev);
+	gc->parent = dev;
+	gc->owner = THIS_MODULE;
+	gc->base = -1;
+	gc->ngpio = priv->num_banks * MAX_GPIO_PER_BANK;
+	gc->init_valid_mask = brcmstb_gpio_init_valid_mask;
+	gc->get_direction = brcmstb_gpio_get_direction;
+	gc->direction_input = brcmstb_gpio_direction_input;
+	gc->direction_output = brcmstb_gpio_direction_output;
+	gc->get = brcmstb_gpio_get;
+	gc->set = brcmstb_gpio_set;
+	if (priv->parent_irq > 0)
+		gc->to_irq = brcmstb_gpio_block_to_irq;
+
+	err = gpiochip_add_data(gc, priv);
+	if (err) {
+		dev_err(dev, "Could not add gpiochip\n");
+		return err;
+	}
+	priv->gc_added = true;
+	return 0;
+}
+
 static void brcmstb_gpio_remove(struct platform_device *pdev)
 {
 	struct brcmstb_gpio_priv *priv = platform_get_drvdata(pdev);
 	struct brcmstb_gpio_bank *bank;
 	int offset, virq;
+
+	if (priv->gc_added)
+		acpi_gpiochip_free_interrupts(&priv->gc);
 
 	if (priv->parent_irq > 0)
 		irq_set_chained_handler_and_data(priv->parent_irq, NULL, NULL);
@@ -416,8 +548,11 @@ static void brcmstb_gpio_remove(struct platform_device *pdev)
 	 * You can lose return values below, but we report all errors, and it's
 	 * more important to actually perform all of the steps.
 	 */
-	list_for_each_entry(bank, &priv->bank_list, node)
-		gpiochip_remove(&bank->chip.gc);
+	if (priv->gc_added)
+		gpiochip_remove(&priv->gc);
+	else
+		list_for_each_entry(bank, &priv->bank_list, node)
+			gpiochip_remove(&bank->chip.gc);
 }
 
 static int brcmstb_gpio_of_xlate(struct gpio_chip *gc,
@@ -649,7 +784,12 @@ static int brcmstb_gpio_probe(struct platform_device *pdev)
 	priv->reg_base = reg_base;
 	priv->pdev = pdev;
 
-	if (of_property_read_bool(np, "interrupt-controller")) {
+	if (!np) {
+		/* The block's interrupt, when it has one, is its first */
+		priv->parent_irq = platform_get_irq_optional(pdev, 0);
+		if (priv->parent_irq <= 0)
+			priv->parent_irq = -ENOENT;
+	} else if (of_property_read_bool(np, "interrupt-controller")) {
 		priv->parent_irq = platform_get_irq(pdev, 0);
 		if (priv->parent_irq <= 0)
 			return -ENOENT;
@@ -669,6 +809,8 @@ static int brcmstb_gpio_probe(struct platform_device *pdev)
 					     bank_widths, num_widths);
 	if (err)
 		return err;
+	priv->bank_widths = bank_widths;
+	priv->num_banks = num_widths;
 
 	/*
 	 * MIPS endianness is configured by boot strap, which also reverses all
@@ -737,21 +879,9 @@ static int brcmstb_gpio_probe(struct platform_device *pdev)
 			goto fail;
 		}
 
-		gc->owner = THIS_MODULE;
-		gc->label = devm_kasprintf(dev, GFP_KERNEL, "%pOF", np);
-		if (!gc->label) {
-			err = -ENOMEM;
-			goto fail;
-		}
-		gc->of_gpio_n_cells = 2;
-		gc->of_xlate = brcmstb_gpio_of_xlate;
 		/* not all ngpio lines are valid, will use bank width later */
 		gc->ngpio = MAX_GPIO_PER_BANK;
 		gc->offset = bank->id * MAX_GPIO_PER_BANK;
-		gc->request = gpiochip_generic_request;
-		gc->free = gpiochip_generic_free;
-		if (priv->parent_irq > 0)
-			gc->to_irq = brcmstb_gpio_to_irq;
 
 		/*
 		 * Mask all interrupts by default, since wakeup interrupts may
@@ -760,6 +890,27 @@ static int brcmstb_gpio_probe(struct platform_device *pdev)
 		need_wakeup_event |= !!__brcmstb_gpio_get_active_irqs(bank);
 		gpio_generic_write_reg(&bank->chip,
 				       reg_base + GIO_MASK(bank->id), 0);
+
+		/* Without a devicetree node the block gets a single gpio_chip */
+		if (!np) {
+			num_gpios += gc->ngpio;
+			list_add(&bank->node, &priv->bank_list);
+			num_banks++;
+			continue;
+		}
+
+		gc->owner = THIS_MODULE;
+		gc->label = devm_kasprintf(dev, GFP_KERNEL, "%pOF", np);
+		if (!gc->label) {
+			err = -ENOMEM;
+			goto fail;
+		}
+		gc->of_gpio_n_cells = 2;
+		gc->of_xlate = brcmstb_gpio_of_xlate;
+		gc->request = gpiochip_generic_request;
+		gc->free = gpiochip_generic_free;
+		if (priv->parent_irq > 0)
+			gc->to_irq = brcmstb_gpio_to_irq;
 
 		err = gpiochip_add_data(gc, bank);
 		if (err) {
@@ -779,11 +930,21 @@ static int brcmstb_gpio_probe(struct platform_device *pdev)
 	}
 
 	priv->num_gpios = num_gpios;
+	if (!np) {
+		err = brcmstb_gpio_add_block_chip(priv);
+		if (err)
+			goto fail;
+	}
+
 	if (priv->parent_irq > 0) {
 		err = brcmstb_gpio_irq_setup(pdev, priv);
 		if (err)
 			goto fail;
 	}
+
+	/* ACPI event (_AEI) GPIOs need the interrupt domain set up above */
+	if (priv->gc_added)
+		acpi_gpiochip_request_interrupts(&priv->gc);
 
 	if (priv->parent_wake_irq && need_wakeup_event)
 		pm_wakeup_event(dev, 0);
@@ -802,10 +963,17 @@ static const struct of_device_id brcmstb_gpio_of_match[] = {
 
 MODULE_DEVICE_TABLE(of, brcmstb_gpio_of_match);
 
+static const struct acpi_device_id brcmstb_gpio_acpi_match[] = {
+	{ "RPI1020" },	/* Raspberry Pi 5 (BCM2712) */
+	{ }
+};
+MODULE_DEVICE_TABLE(acpi, brcmstb_gpio_acpi_match);
+
 static struct platform_driver brcmstb_gpio_driver = {
 	.driver = {
 		.name = "brcmstb-gpio",
 		.of_match_table = brcmstb_gpio_of_match,
+		.acpi_match_table = brcmstb_gpio_acpi_match,
 		.pm = pm_sleep_ptr(&brcmstb_gpio_pm_ops),
 	},
 	.probe = brcmstb_gpio_probe,
@@ -817,3 +985,7 @@ module_platform_driver(brcmstb_gpio_driver);
 MODULE_AUTHOR("Gregory Fong");
 MODULE_DESCRIPTION("Driver for Broadcom BRCMSTB SoC UPG GPIO");
 MODULE_LICENSE("GPL v2");
+
+#ifdef CONFIG_GPIO_BRCMSTB_KUNIT_TEST
+#include "gpio-brcmstb-test.c"
+#endif
