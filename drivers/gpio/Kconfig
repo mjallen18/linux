@@ -245,7 +245,7 @@ config GPIO_BRCMSTB
 	tristate "BRCMSTB GPIO support"
 	default y if (ARCH_BRCMSTB || BMIPS_GENERIC)
 	depends on ARCH_BRCMSTB || ARCH_BCM2835 || BMIPS_GENERIC || COMPILE_TEST
-	depends on OF || ACPI
+	depends on OF
 	select GPIO_GENERIC
 	select IRQ_DOMAIN
 	help
@@ -253,7 +253,8 @@ config GPIO_BRCMSTB
 
 config GPIO_BRCMSTB_KUNIT_TEST
 	bool "KUnit tests for the BRCMSTB GPIO driver" if !KUNIT_ALL_TESTS
-	depends on GPIO_BRCMSTB && KUNIT
+	depends on GPIO_BRCMSTB
+	depends on KUNIT=y || (KUNIT=m && GPIO_BRCMSTB=m)
 	default KUNIT_ALL_TESTS
 	help
 	  Unit tests for the line numbering the driver uses when the firmware
