@@ -550,7 +550,7 @@ static void brcmstb_gpio_remove(struct platform_device *pdev)
 	 */
 	if (priv->gc_added)
 		gpiochip_remove(&priv->gc);
-	else
+	else if (dev_of_node(&pdev->dev))
 		list_for_each_entry(bank, &priv->bank_list, node)
 			gpiochip_remove(&bank->chip.gc);
 }
